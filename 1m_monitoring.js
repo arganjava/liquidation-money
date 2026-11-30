@@ -2,7 +2,7 @@
  * BTCUSDT Perp 1m Signal Monitor -> Telegram (Node.js)
  * - Data: Binance Futures public API (tanpa API key)
  * - Indikator: technicalindicators (SMA, MACD, ATR)
- * - Trigger: MA5 cross MA20 (SLOW_MA) + open candle di sisi MA5 yang searah
+ * - Trigger: MA5 cross MA50 + open candle di sisi MA5 yang searah
  * - Konfirmasi: slope MA50, MA100, MA200, MACD, volume, CVD, Open Interest
  * - Alert only, TIDAK melakukan order.
  *
@@ -18,7 +18,7 @@ const CFG = {
   chatId: env.TELEGRAM_CHAT_IDS || "",
   symbol: env.SYMBOL || "BTCUSDT",
   baseUrl: env.BINANCE_FAPI || "https://fapi.binance.com",
-  minScore: Number(env.MIN_SCORE || 4),
+  minScore: Number(env.MIN_SCORE || 2),
   volMult: Number(env.VOL_MULT || 1.3),
   slAtr: Number(env.SL_ATR || 1.5),
   tp1R: Number(env.TP1_R || 1.0),
@@ -26,24 +26,20 @@ const CFG = {
   cooldown: Number(env.COOLDOWN || 5), // candle
   minRangePct: Number(env.MIN_RANGE_PCT || 0.1),
   sendWeak: env.SEND_WEAK === "1",
-  slowMa: Number(env.SLOW_MA || 20), // MA lambat untuk trigger cross (MA5 x SLOW_MA)
-  live: env.LIVE !== "0", // 1 = evaluasi candle yang masih berjalan (lebih cepat, bisa repaint)
-  pollSec: Number(env.POLL_SEC || 3),
-  crossLookback: Number(env.CROSS_LOOKBACK || (env.LIVE !== "0" ? 1 : 2)),
 };
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ================== DATA ==================
-async function getKlines(includeForming = false, limit = 300) {
+async function getKlines(limit = 300) {
   const url = `${CFG.baseUrl}/fapi/v1/klines?symbol=${CFG.symbol}&interval=1m&limit=${limit}`;
   const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
   if (!res.ok) throw new Error(`klines ${res.status}`);
   const raw = await res.json();
   const now = Date.now();
   return raw
-    .filter((k) => includeForming || k[6] < now) // candle berjalan hanya dipakai di mode live
+    .filter((k) => k[6] < now) // buang candle yang masih berjalan
     .map((k) => ({
       openTime: k[0],
       open: +k[1],
@@ -98,7 +94,6 @@ function computeIndicators(candles) {
 
   return {
     ma5: sma(5),
-    maSlow: sma(CFG.slowMa),
     ma50: sma(50),
     ma100: sma(100),
     ma200: sma(200),
@@ -114,26 +109,20 @@ function computeIndicators(candles) {
 function crossed(ind, dir, lookback = 2) {
   for (let i = 0; i < lookback; i++) {
     const m5c = at(ind.ma5, i), m5p = at(ind.ma5, i + 1);
-    const msc = at(ind.maSlow, i), msp = at(ind.maSlow, i + 1);
-    if (dir === "SHORT" && m5p >= msp && m5c < msc) return true;
-    if (dir === "LONG" && m5p <= msp && m5c > msc) return true;
+    const m50c = at(ind.ma50, i), m50p = at(ind.ma50, i + 1);
+    if (dir === "SHORT" && m5p >= m50p && m5c < m50c) return true;
+    if (dir === "LONG" && m5p <= m50p && m5c > m50c) return true;
   }
   return false;
 }
 
-function evaluate(candles, oiChangePct = null, opts = {}) {
+function evaluate(candles, oiChangePct = null) {
   if (candles.length < 210) return null;
-  const live = !!opts.live;
-  const now = opts.now || Date.now();
   const ind = computeIndicators(candles);
   const c = at(candles);
-  const ma5 = at(ind.ma5), maSlow = at(ind.maSlow), ma50 = at(ind.ma50), ma100 = at(ind.ma100), ma200 = at(ind.ma200);
-  // di mode live candle terakhir belum selesai: ATR & rata-rata volume pakai candle closed,
-  // volume candle berjalan diproyeksikan ke 1 menit penuh
-  const kb = live ? 1 : 0;
-  const atr = at(ind.atr, kb);
-  const elapsed = live ? Math.min(1, Math.max(0.25, (now - c.openTime) / 60000)) : 1;
-  const volRatio = c.volume / elapsed / at(ind.volMa20, kb);
+  const ma5 = at(ind.ma5), ma50 = at(ind.ma50), ma100 = at(ind.ma100), ma200 = at(ind.ma200);
+  const atr = at(ind.atr);
+  const volRatio = c.volume / at(ind.volMa20);
   const hist = at(ind.macd).histogram;
   const histPrev = at(ind.macd, 1).histogram;
 
@@ -151,8 +140,8 @@ function evaluate(candles, oiChangePct = null, opts = {}) {
   for (const dir of ["SHORT", "LONG"]) {
     const trigger =
       dir === "SHORT"
-        ? ma5 < maSlow && c.open < ma5 && crossed(ind, "SHORT", CFG.crossLookback)
-        : ma5 > maSlow && c.open > ma5 && crossed(ind, "LONG", CFG.crossLookback);
+        ? ma5 < ma50 && c.open < ma5 && crossed(ind, "SHORT")
+        : ma5 > ma50 && c.open > ma5 && crossed(ind, "LONG");
     if (!trigger) continue;
 
     const s = dir === "LONG" ? 1 : -1;
@@ -189,13 +178,11 @@ function evaluate(candles, oiChangePct = null, opts = {}) {
       tp1: entry + k * CFG.tp1R * risk,
       tp2: entry + k * CFG.tp2R * risk,
       atr,
-      ma5, maSlow, ma50, ma100, ma200,
+      ma5, ma50, ma100, ma200,
       volRatio,
       hist,
       oiChangePct,
-      time: live ? now : c.closeTime,
-      live,
-      openTime: c.openTime,
+      closeTime: c.closeTime,
     };
   }
   return null;
@@ -229,19 +216,18 @@ const f1 = (n) => n.toLocaleString("en-US", { minimumFractionDigits: 1, maximumF
 
 function formatSignal(sig) {
   const emoji = sig.direction === "SHORT" ? "🔴" : "🟢";
-  const t = new Date(sig.time).toLocaleString("sv-SE", { timeZone: "Asia/Jakarta" }).slice(0, 16);
+  const t = new Date(sig.closeTime).toLocaleString("sv-SE", { timeZone: "Asia/Jakarta" }).slice(0, 16);
   const lines = [
-    `${emoji} <b>${CFG.symbol} 1m ${sig.direction}${sig.weak ? " (WEAK)" : ""}</b> (MA5 x MA${CFG.slowMa})`,
-    sig.live ? "⚡ LIVE (candle belum close, bisa batal)" : "✔️ Candle close",
+    `${emoji} <b>${CFG.symbol} 1m ${sig.direction}${sig.weak ? " (WEAK)" : ""}</b>`,
     `🕒 ${t} WIB`,
     `Skor konfirmasi: <b>${sig.score}/${sig.total}</b>`,
     "",
-    `Entry (harga saat ini): <code>${f1(sig.entry)}</code>`,
+    `Entry (close): <code>${f1(sig.entry)}</code>`,
     `SL: <code>${f1(sig.sl)}</code>  (${CFG.slAtr}x ATR = ${f1(CFG.slAtr * sig.atr)})`,
     `TP1: <code>${f1(sig.tp1)}</code>  (${CFG.tp1R}R)`,
     `TP2: <code>${f1(sig.tp2)}</code>  (${CFG.tp2R}R)`,
     "",
-    `MA5 ${f1(sig.ma5)} | MA${CFG.slowMa} ${f1(sig.maSlow)} | MA50 ${f1(sig.ma50)}`,
+    `MA5 ${f1(sig.ma5)} | MA50 ${f1(sig.ma50)}`,
     `MA100 ${f1(sig.ma100)} | MA200 ${f1(sig.ma200)}`,
     `Vol ratio: ${sig.volRatio.toFixed(2)}x | MACD hist: ${sig.hist.toFixed(1)}`,
   ];
@@ -254,45 +240,39 @@ function formatSignal(sig) {
 
 // ================== MAIN LOOP ==================
 async function main() {
-  await sendTelegram(
-    `✅ Bot signal <b>${CFG.symbol} 1m</b> aktif.\nMode: ${CFG.live ? "LIVE" : "CLOSE"} | poll ${CFG.pollSec}s | Trigger MA5 x MA${CFG.slowMa} | MIN_SCORE=${CFG.minScore} | SL=${CFG.slAtr}xATR`
-  );
+  await sendTelegram(`✅ Bot signal <b>${CFG.symbol} 1m</b> aktif.\nMIN_SCORE=${CFG.minScore}, SL=${CFG.slAtr}xATR`);
   const oiHist = [];
-  let lastOiPoll = 0;
-  let oiChange = null;
-  const lastSignalOpen = { LONG: 0, SHORT: 0 }; // openTime candle saat signal terakhir dikirim
+  const lastSignal = { LONG: 0, SHORT: 0 };
 
   for (;;) {
     try {
-      // OI di-poll tiap 60 detik, bandingkan dengan ~5 menit lalu
-      if (Date.now() - lastOiPoll >= 60000) {
-        lastOiPoll = Date.now();
-        const oi = await getOpenInterest();
-        if (oi !== null) {
-          if (oiHist.length >= 5) oiChange = ((oi - oiHist[0]) / oiHist[0]) * 100;
-          oiHist.push(oi);
-          if (oiHist.length > 6) oiHist.shift();
-        }
+      const candles = await getKlines();
+      const oi = await getOpenInterest();
+      let oiChange = null;
+      if (oi !== null) {
+        if (oiHist.length >= 5) oiChange = ((oi - oiHist[0]) / oiHist[0]) * 100;
+        oiHist.push(oi);
+        if (oiHist.length > 6) oiHist.shift();
       }
 
-      const candles = await getKlines(CFG.live);
-      const c = at(candles);
-      const sig = evaluate(candles, oiChange, { live: CFG.live });
+      const sig = evaluate(candles, oiChange);
+      const lastClose = at(candles).closeTime;
       if (sig) {
-        const dir = sig.direction;
-        const sameCandle = lastSignalOpen[dir] === c.openTime;
-        const sinceCandles = (c.openTime - lastSignalOpen[dir]) / 60000;
-        if (!sameCandle && sinceCandles >= CFG.cooldown) {
+        const since = (lastClose - lastSignal[sig.direction]) / 60000;
+        if (since >= CFG.cooldown) {
           await sendTelegram(formatSignal(sig));
-          lastSignalOpen[dir] = c.openTime;
-          log(`Signal ${dir} dikirim (${CFG.live ? "live" : "close"})`);
-        }
+          lastSignal[sig.direction] = lastClose;
+          log(`Signal ${sig.direction} dikirim`);
+        } else log(`Signal ${sig.direction} ditahan (cooldown)`);
+      } else {
+        log(`Tidak ada signal | close=${at(candles).close}`);
       }
     } catch (e) {
       log("Loop error:", e.message);
       await sleep(5000);
     }
-    await sleep(CFG.pollSec * 1000);
+    // tunggu candle berikutnya + 2 detik
+    await sleep(60000 - (Date.now() % 60000) + 2000);
   }
 }
 
