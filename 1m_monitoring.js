@@ -18,7 +18,7 @@ const CFG = {
   chatId: env.TELEGRAM_CHAT_IDS || "",
   symbol: env.SYMBOL || "BTCUSDT",
   baseUrl: env.BINANCE_FAPI || "https://fapi.binance.com",
-  minScore: Number(env.MIN_SCORE || 3),
+  minScore: Number(env.MIN_SCORE || 4),
   volMult: Number(env.VOL_MULT || 1.3),
   slAtr: Number(env.SL_ATR || 1.5),
   tp1R: Number(env.TP1_R || 1.0),
