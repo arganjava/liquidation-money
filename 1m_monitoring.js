@@ -9,7 +9,8 @@
  * Butuh Node 18+ (fetch bawaan).
  */
 const { SMA, MACD, ATR } = require("technicalindicators");
-
+const dotenv = require('dotenv');
+dotenv.config();
 // ================== CONFIG ==================
 const env = process.env;
 const CFG = {
