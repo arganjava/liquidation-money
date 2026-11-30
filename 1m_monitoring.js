@@ -13,8 +13,8 @@ const { SMA, MACD, ATR } = require("technicalindicators");
 // ================== CONFIG ==================
 const env = process.env;
 const CFG = {
-  token: env.TELEGRAM_TOKEN || "",
-  chatId: env.TELEGRAM_CHAT_ID || "",
+  token: env.TELEGRAM_BOT_TOKEN || "",
+  chatId: env.TELEGRAM_CHAT_IDS || "",
   symbol: env.SYMBOL || "BTCUSDT",
   baseUrl: env.BINANCE_FAPI || "https://fapi.binance.com",
   minScore: Number(env.MIN_SCORE || 4),
