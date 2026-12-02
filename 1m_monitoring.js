@@ -194,12 +194,13 @@ async function sendTelegram(text) {
     log("TELEGRAM_TOKEN / TELEGRAM_CHAT_ID belum di-set");
     return;
   }
-  try {
+  CFG.chatId.split(",").forEach(async (id) => {
+      try {
     const res = await fetch(`https://api.telegram.org/bot${CFG.token}/sendMessage`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        chat_id: CFG.chatId,
+        chat_id: id,
         text,
         parse_mode: "HTML",
         disable_web_page_preview: true,
@@ -210,6 +211,7 @@ async function sendTelegram(text) {
   } catch (e) {
     log("Telegram exception:", e.message);
   }
+  });
 }
 
 const f1 = (n) => n.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
