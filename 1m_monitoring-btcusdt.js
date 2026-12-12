@@ -94,7 +94,7 @@ function computeIndicators(candles) {
 
   return {
     ma5: sma(5),
-    ma50: sma(50),
+    ma50: sma(20),
     ma100: sma(100),
     ma200: sma(200),
     volMa20: sma(20, volume),
