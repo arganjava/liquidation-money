@@ -1,5 +1,5 @@
 /**
- * BTCUSDT Perp 1m Signal Monitor -> Telegram (Node.js)
+ * BTCUSDT Perp 1h Signal Monitor -> Telegram (Node.js)
  * - Data: Binance Futures public API (tanpa API key)
  * - Indikator: technicalindicators (SMA, MACD, ATR)
  * - Trigger: MA5 cross MA50 + open candle di sisi MA5 yang searah
@@ -33,7 +33,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ================== DATA ==================
 async function getKlines(limit = 300) {
-  const url = `${CFG.baseUrl}/fapi/v1/klines?symbol=${CFG.symbol}&interval=1m&limit=${limit}`;
+  const url = `${CFG.baseUrl}/fapi/v1/klines?symbol=${CFG.symbol}&interval=1h&limit=${limit}`;
   const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
   if (!res.ok) throw new Error(`klines ${res.status}`);
   const raw = await res.json();
@@ -220,7 +220,7 @@ function formatSignal(sig) {
   const emoji = sig.direction === "SHORT" ? "🔴" : "🟢";
   const t = new Date(sig.closeTime).toLocaleString("sv-SE", { timeZone: "Asia/Jakarta" }).slice(0, 16);
   const lines = [
-    `${emoji} <b>${CFG.symbol} 1m ${sig.direction}${sig.weak ? " (WEAK)" : ""}</b>`,
+    `${emoji} <b>${CFG.symbol} 1h ${sig.direction}${sig.weak ? " (WEAK)" : ""}</b>`,
     `🕒 ${t} WIB`,
     `Skor konfirmasi: <b>${sig.score}/${sig.total}</b>`,
     "",
@@ -242,7 +242,7 @@ function formatSignal(sig) {
 
 // ================== MAIN LOOP ==================
 async function main() {
-  await sendTelegram(`✅ Bot signal <b>${CFG.symbol} 1m</b> aktif.\nMIN_SCORE=${CFG.minScore}, SL=${CFG.slAtr}xATR`);
+  await sendTelegram(`✅ Bot signal <b>${CFG.symbol} 1h</b> aktif.\nMIN_SCORE=${CFG.minScore}, SL=${CFG.slAtr}xATR`);
   const oiHist = [];
   const lastSignal = { LONG: 0, SHORT: 0 };
 
