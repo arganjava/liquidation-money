@@ -15,7 +15,8 @@
  */
 
 const { MACD, RSI, SMA } = require("technicalindicators");
-
+const dotenv = require('dotenv');
+dotenv.config();
 // ================== KONFIGURASI ==================
 const CONFIG = {
   symbol: "XAUUSDT", // Binance Futures (USDT-M). Spot tidak punya XAUUSD
