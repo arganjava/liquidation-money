@@ -3,7 +3,7 @@
  *
  * Syarat signal (semua harus selaras satu arah):
  *  1. MACD cross (MACD line vs Signal line)
- *  2. RSI cross (level 50 atau RSI vs MA RSI)
+ *  2. RSI cross (RSI fast 6 vs RSI slow 12)
  *  3. MA Volume 10 > MA Volume 30
  *  4. MA Volume 10 candle terakhir > MA Volume 10 candle sebelumnya
  *  5. Cross MACD & RSI tidak boleh lebih tua dari MAX_CANDLE_AGE candle
@@ -24,17 +24,15 @@ const CONFIG = {
   baseUrl: "https://fapi.binance.com",
 
   macd: { fast: 12, slow: 26, signal: 9 },
-  rsiPeriod: 14,
-  rsiMode: "level", // "level" = RSI cross level | "ma" = RSI cross MA RSI
-  rsiLevel: 50,
-  rsiMaPeriod: 9, // dipakai jika rsiMode === "ma"
+  rsiFast: 6,
+  rsiSlow: 12,
 
   volMaFast: 10,
   volMaSlow: 30,
   maxCandleAge: 2, // cross lebih dari 2 candle lalu -> skip
 
   telegramToken: process.env.TELEGRAM_BOT_TOKEN || "",
-  telegramChatId: process.env.TELEGRAM_CHAT_IDS|| "",
+  telegramChatId: process.env.TELEGRAM_CHAT_IDS || "",
 };
 // =================================================
 
@@ -78,17 +76,13 @@ function buildIndicators(candles) {
   const macd = macdAligned.map((m) => (m ? m.MACD : undefined));
   const macdSignal = macdAligned.map((m) => (m ? m.signal : undefined));
 
-  const rsiVals = RSI.calculate({ values: closes, period: CONFIG.rsiPeriod });
-  const rsi = align(rsiVals, n);
-
-  // MA dari RSI: sejajar dgn rsiVals dulu, baru dirata-kanan ke panjang n
-  const rsiMaRaw = SMA.calculate({ values: rsiVals, period: CONFIG.rsiMaPeriod });
-  const rsiMa = align(align(rsiMaRaw, rsiVals.length), n);
+  const rsiFast = align(RSI.calculate({ values: closes, period: CONFIG.rsiFast }), n);
+  const rsiSlow = align(RSI.calculate({ values: closes, period: CONFIG.rsiSlow }), n);
 
   const volMaFast = align(SMA.calculate({ values: volumes, period: CONFIG.volMaFast }), n);
   const volMaSlow = align(SMA.calculate({ values: volumes, period: CONFIG.volMaSlow }), n);
 
-  return { macd, macdSignal, rsi, rsiMa, volMaFast, volMaSlow };
+  return { macd, macdSignal, rsiFast, rsiSlow, volMaFast, volMaSlow };
 }
 
 const isNum = (v) => typeof v === "number" && !Number.isNaN(v);
@@ -123,16 +117,11 @@ function checkSignal(candles, ind) {
   if (![vf, vs, vfPrev].every(isNum)) return null;
   if (!(vf > vs && vf > vfPrev)) return null;
 
-  const levelArr = new Array(n).fill(CONFIG.rsiLevel);
-
   for (const direction of ["LONG", "SHORT"]) {
     const macdCross = findCross(ind.macd, ind.macdSignal, direction);
     if (!macdCross) continue;
 
-    const rsiCross =
-      CONFIG.rsiMode === "level"
-        ? findCross(ind.rsi, levelArr, direction)
-        : findCross(ind.rsi, ind.rsiMa, direction);
+    const rsiCross = findCross(ind.rsiFast, ind.rsiSlow, direction);
     if (!rsiCross) continue;
 
     return {
@@ -145,7 +134,8 @@ function checkSignal(candles, ind) {
       price: candles[last].close,
       macd: ind.macd[last],
       macdSignal: ind.macdSignal[last],
-      rsi: ind.rsi[last],
+      rsiFast: ind.rsiFast[last],
+      rsiSlow: ind.rsiSlow[last],
       volFast: vf,
       volSlow: vs,
       volFastPrev: vfPrev,
@@ -160,11 +150,12 @@ const fmtHM = (ms) => new Date(ms).toISOString().slice(11, 16);
 function formatMessage(s) {
   const icon = s.direction === "LONG" ? "🟢" : "🔴";
   return (
-    `SCALPING ${icon} <b>${CONFIG.symbol} ${CONFIG.interval} — ${s.direction}</b>\n` +
+    `${icon} <b>${CONFIG.symbol} ${CONFIG.interval} — ${s.direction}</b>\n` +
     `Harga: <b>${s.price.toFixed(2)}</b>\n` +
     `Candle: ${fmtTime(s.candleTime)} UTC\n\n` +
     `MACD cross: ${s.macdAge} candle lalu (${fmtHM(s.macdTime)})\n` +
-    `RSI cross: ${s.rsiAge} candle lalu (${fmtHM(s.rsiTime)}) | RSI ${s.rsi.toFixed(1)}\n` +
+    `RSI cross: ${s.rsiAge} candle lalu (${fmtHM(s.rsiTime)})\n` +
+    `RSI(${CONFIG.rsiFast}) ${s.rsiFast.toFixed(1)} / RSI(${CONFIG.rsiSlow}) ${s.rsiSlow.toFixed(1)}\n` +
     `MACD ${s.macd.toFixed(4)} / Signal ${s.macdSignal.toFixed(4)}\n` +
     `MA Vol10 ${s.volFast.toFixed(1)} > MA Vol30 ${s.volSlow.toFixed(1)}\n` +
     `MA Vol10 naik: ${s.volFastPrev.toFixed(1)} → ${s.volFast.toFixed(1)}`
@@ -177,24 +168,22 @@ async function sendTelegram(text) {
     console.log(text);
     return;
   }
-  const chatIds = CONFIG.telegramChatId.split(",").map((id) => id.trim());
-  for (const chatId of chatIds) {
-    try {
-      const res = await fetch(`https://api.telegram.org/bot${CONFIG.telegramToken}/sendMessage`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: chatId,
-          text,
-          parse_mode: "HTML",
-        }),
-      });
-    } catch (e) {
-      console.error("[ERROR] Telegram", e.message);
+  const chatIds = CONFIG.telegramChatId.split(",").map((s) => s.trim());
+    for (const chatId of chatIds) {
+       try {
+          await fetch(`https://api.telegram.org/bot${CONFIG.telegramToken}/sendMessage`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                chat_id: chatId,
+                text,
+                parse_mode: "HTML",
+            }),
+        });
+        } catch (e) {
+          console.error(`[ERROR] Gagal kirim ke chatId ${chatId}:`, e.message);
+        }
     }
-    //
-   // if (!res.ok) console.error(`[ERROR] Telegram ${res.status}: ${await res.text()}`);
-  }
 }
 
 async function runOnce() {
