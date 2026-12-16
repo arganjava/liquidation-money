@@ -20,7 +20,13 @@
     "pm2:1m-btcusdt:stop": "npx pm2 stop 1m-monitoring-btcusdt",
     "pm2:1m-btcusdt:restart": "npx pm2 restart 1m-monitoring-btcusdt",
     "pm2:1m-btcusdt:logs": "npx pm2 logs 1m-monitoring-btcusdt",
-    "test:1m-monitoring": "node --test 1m_monitoring.test.js"
+    "test:1m-monitoring": "node --test 1m_monitoring.test.js",
+
+    "pm2:xau_scalping:start": "npx pm2 start ecosystem.config.js --only xau_scalping",
+    "pm2:xau_scalping:stop": "npx pm2 stop xau_scalping",
+    "pm2:xau_scalping:restart": "npx pm2 restart xau_scalping",
+    "pm2:xau_scalping:logs": "npx pm2 logs xau_scalping",
+    "test:xau_scalping": "node --test xau_scalping.test.js"
   },
   "author": "",
   "license": "ISC",
